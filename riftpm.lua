@@ -2,7 +2,7 @@ if package.loaded["riftpm"] then return package.loaded["riftpm"] end
 
 local M = {}
 
-local _plugins = {}  
+local _plugins = {}
 
 local _real_on = rift.on
 
@@ -234,24 +234,19 @@ local function normalize(raw)
 
     return {
         name     = name,
-        source   = source,   
-        dir      = dir,      
-        main     = raw.main, 
-
+        source   = source,
+        dir      = dir,
+        main     = raw.main,
         requires = raw.requires,
-
         enabled  = raw.enabled ~= false,
         cond     = raw.cond,
         priority = raw.priority or 50,
-        refire   = raw.refire ~= false,  
-
+        refire   = raw.refire ~= false,
         opts   = raw.opts or {},
         init   = raw.init,
         config = raw.config,
-
         triggers = triggers,
         lazy     = #triggers > 0,
-
         loaded  = false,
         failed  = false,
         load_ms = nil,
@@ -269,7 +264,7 @@ local function eligible(p)
     return true
 end
 
-local load_with_deps  
+local load_with_deps
 
 local function load_plugin(p)
     if p.loaded or p.failed then return end
@@ -292,7 +287,7 @@ local function load_plugin(p)
         ok, result = pcall(dofile, p.dir .. "/init.lua")
     end
 
-    rift.on = _real_on  
+    rift.on = _real_on
 
     p.load_ms = math.floor((os.clock() - t0) * 1000)
 
@@ -475,7 +470,6 @@ end
 
 function M.reload(name)  M.unload(name); M.load(name) end
 
-
 local function on_disk(p)
     for _, sentinel in ipairs({ "plugin.toml", "init.lua" }) do
         local f = io.open(p.dir .. "/" .. sentinel, "r")
@@ -490,18 +484,18 @@ local function on_disk(p)
     return false
 end
 
-local function clone_cmd(p)
-    local cmd = "git clone --depth=1"
+local function clone_args(p)
+    local args = { "clone", "--depth=1" }
     if p.source.branch then
-        cmd = cmd .. " --branch " .. p.source.branch
+        args[#args + 1] = "--branch"
+        args[#args + 1] = p.source.branch
     elseif p.source.tag then
-        cmd = cmd .. " --branch " .. p.source.tag
+        args[#args + 1] = "--branch"
+        args[#args + 1] = p.source.tag
     end
-    cmd = string.format("%s %s %q", cmd, p.source.url, p.dir)
-    if p.source.commit then
-        cmd = cmd .. string.format(" && git -C %q checkout %s", p.dir, p.source.commit)
-    end
-    return cmd
+    args[#args + 1] = p.source.url
+    args[#args + 1] = p.dir
+    return args
 end
 
 function M.install(name)
@@ -521,16 +515,31 @@ function M.install(name)
 
     rift.notify("info", "[riftpm] cloning " .. name .. "...")
     local tag = "riftpm:install:" .. name
-    rift.spawn_shell(clone_cmd(p), tag)
+    rift.spawn("git", clone_args(p), tag)
 
     local slot
     slot = rift.on("UserEvent", function(ev)
         if ev.name ~= "ShellDone" or ev.tag ~= tag then return end
         rift.off(slot)
-        if ev.success then
-            rift.notify("info", "[riftpm] installed " .. name)
-        else
+        if not ev.success then
             rift.notify("error", "[riftpm] clone failed for " .. name .. ": " .. ev.output)
+            return
+        end
+        if p.source.commit then
+            local ctag = "riftpm:checkout:" .. name
+            local cslot
+            cslot = rift.on("UserEvent", function(cev)
+                if cev.name ~= "ShellDone" or cev.tag ~= ctag then return end
+                rift.off(cslot)
+                if cev.success then
+                    rift.notify("info", "[riftpm] installed " .. name)
+                else
+                    rift.notify("error", "[riftpm] checkout failed for " .. name .. ": " .. cev.output)
+                end
+            end)
+            rift.spawn("git", { "-C", p.dir, "checkout", p.source.commit }, ctag)
+        else
+            rift.notify("info", "[riftpm] installed " .. name)
         end
     end)
 end
@@ -546,13 +555,13 @@ function M.update(name)
         return
     end
     if not on_disk(p) then
-        rift.notify("warn", "[riftpm] " .. name .. " not installed -- run :PluginInstall " .. name)
+        rift.notify("warn", "[riftpm] " .. name .. " not installed; run :PluginInstall " .. name)
         return
     end
 
     rift.notify("info", "[riftpm] updating " .. name .. "...")
     local tag = "riftpm:update:" .. name
-    rift.spawn_shell(string.format("git -C %q pull --ff-only", p.dir), tag)
+    rift.spawn("git", { "-C", p.dir, "pull", "--ff-only" }, tag)
 
     local slot
     slot = rift.on("UserEvent", function(ev)
@@ -662,7 +671,6 @@ do
         package.path = package.path .. ";" .. cfg_pat
     end
 end
-
 
 package.loaded["riftpm"] = M
 rift.pm = M
